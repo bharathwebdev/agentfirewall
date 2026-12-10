@@ -204,18 +204,45 @@ projects produce a small handful of findings, almost all genuine; the
 false-positive classes keep getting narrower and more specific with each
 round instead of multiplying.
 
-## CI integration
+## Use it as a GitHub Action
 
-`.github/workflows/agentfirewall.yml` runs this tool against every PR in
-this repo: builds it, runs the test suite, scans only the files changed
-relative to the PR's base branch, uploads SARIF so findings show up as
-inline PR annotations, then fails the check on anything high-severity or
-worse. Copy that workflow into any repo that has `agentfirewall` vendored
-or installed.
+The whole point is that nobody has to clone or build this to use it. Add a
+workflow like this to any repo:
+
+```yaml
+name: agentfirewall
+on:
+  pull_request:
+permissions:
+  contents: read
+  security-events: write   # only needed if upload-sarif stays true
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # needed so --diff has the base branch to compare against
+      - uses: bharathwebdev/agentfirewall@v1
+        with:
+          diff: origin/${{ github.base_ref }}   # only scan what the PR actually changed
+          fail-on: high                          # critical|high|medium|low
+```
+
+That's it — no Go toolchain to install yourself, the action builds and runs
+the scanner, uploads results as inline SARIF annotations on the PR, and
+fails the check if anything at or above `fail-on` is found. Every input has
+a sane default; see `action.yml` for the full list (`path`, `format`,
+`sarif-file`, `upload-sarif`).
+
+`.github/workflows/agentfirewall.yml` in this repo is the real, dogfooded
+example: it references the action via `uses: ./` so every PR to this repo
+exercises the exact same `action.yml` anyone else installs.
 
 ## Project layout
 
 ```
+action.yml              GitHub Action wrapper (builds + runs the CLI below)
 cmd/agentfirewall/     CLI entrypoint (flag parsing, exit codes)
 internal/scan/         rule engine — one file per language/config family
 internal/report/       text / json / sarif output formatters

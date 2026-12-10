@@ -19,20 +19,15 @@ jobs:
         with:
           go-version: "1.21"
 
-      - name: build agentfirewall
-        run: go build -o agentfirewall ./cmd/agentfirewall
-
       - name: run tests
         run: go test ./...
 
+      # Dogfooding the packaged product: this is the same action.yml
+      # anyone installing `uses: bharathwebdev/agentfirewall@v1` gets,
+      # referenced locally so every PR to this repo is the real
+      # end-to-end test of the action itself, not a hand-rolled stand-in.
       - name: scan changed infra files
-        run: ./agentfirewall scan --diff=origin/${{ github.base_ref }} --format=sarif --fail-on=critical . > results.sarif
-
-      - name: upload SARIF to GitHub code scanning
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: ./
         with:
-          sarif_file: results.sarif
-
-      - name: fail the check on critical/high findings
-        run: ./agentfirewall scan --diff=origin/${{ github.base_ref }} --fail-on=high .
+          diff: origin/${{ github.base_ref }}
+          fail-on: high

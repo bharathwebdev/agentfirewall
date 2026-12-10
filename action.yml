@@ -1,0 +1,88 @@
+name: 'agentfirewall'
+description: 'A deploy-time safety gate for AI-agent-authored infrastructure changes — Dockerfiles, Terraform, GitHub Actions, Kubernetes.'
+author: 'bharathwebdev'
+branding:
+  icon: 'shield'
+  color: 'red'
+
+inputs:
+  path:
+    description: 'Space-separated path(s) to scan.'
+    required: false
+    default: '.'
+  diff:
+    description: 'Git ref to diff against (e.g. origin/main). When set, only scans files changed relative to this ref — the mode a PR check should use.'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Minimum severity that fails the check: critical|high|medium|low.'
+    required: false
+    default: 'high'
+  format:
+    description: 'Output format: text|json|sarif.'
+    required: false
+    default: 'sarif'
+  sarif-file:
+    description: 'Where to write the SARIF file (only used when format is sarif).'
+    required: false
+    default: 'agentfirewall-results.sarif'
+  upload-sarif:
+    description: 'Upload SARIF results to GitHub code scanning automatically. Requires the calling workflow to grant security-events: write.'
+    required: false
+    default: 'true'
+
+outputs:
+  exit-code:
+    description: '0 if nothing at or above fail-on was found, 1 otherwise.'
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.21'
+        cache: false
+
+    - name: Build agentfirewall
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: go build -o "${{ runner.temp }}/agentfirewall" ./cmd/agentfirewall
+
+    - name: Run agentfirewall scan
+      id: scan
+      shell: bash
+      env:
+        AF_BIN: ${{ runner.temp }}/agentfirewall
+        AF_PATH: ${{ inputs.path }}
+        AF_DIFF: ${{ inputs.diff }}
+        AF_FAIL_ON: ${{ inputs.fail-on }}
+        AF_FORMAT: ${{ inputs.format }}
+        AF_SARIF_FILE: ${{ inputs.sarif-file }}
+      run: |
+        set +e
+        DIFF_FLAG=""
+        if [ -n "$AF_DIFF" ]; then
+          DIFF_FLAG="--diff=$AF_DIFF"
+        fi
+
+        if [ "$AF_FORMAT" = "sarif" ]; then
+          "$AF_BIN" scan $DIFF_FLAG --fail-on="$AF_FAIL_ON" --format=sarif $AF_PATH > "$AF_SARIF_FILE"
+        else
+          "$AF_BIN" scan $DIFF_FLAG --fail-on="$AF_FAIL_ON" --format="$AF_FORMAT" $AF_PATH
+        fi
+        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF to GitHub code scanning
+      if: ${{ inputs.format == 'sarif' && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+
+    - name: Fail if findings at or above threshold
+      if: ${{ steps.scan.outputs.exit-code != '0' }}
+      shell: bash
+      run: |
+        echo "agentfirewall found issues at or above --fail-on=${{ inputs.fail-on }}"
+        exit 1
