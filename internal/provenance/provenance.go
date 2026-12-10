@@ -20,12 +20,13 @@ const (
 )
 
 // agentSignatures are case-insensitive substrings seen in commit author
-// names/emails or trailers left by common AI coding tools. This is a
-// heuristic, not an attestation — treat it as "worth a second look", not proof.
+// names/emails, or in a "Co-authored-by:" trailer, left by common AI coding
+// tools. This is a heuristic, not an attestation — treat it as "worth a
+// second look", not proof.
 var agentSignatures = []string{
 	"claude", "copilot", "cursor", "codex", "devin", "openai", "chatgpt",
 	"codeium", "amazon q", "gemini-code-assist", "gemini code assist",
-	"[bot]", "aider", "sweep-ai", "co-authored-by: claude", "co-authored-by: copilot",
+	"[bot]", "aider", "sweep-ai",
 }
 
 // For inspects the most recent commit that touched path and returns a
@@ -47,14 +48,39 @@ func For(path string) Status {
 	if err != nil {
 		return Unknown
 	}
-	text := strings.ToLower(string(out))
-	if text == "" {
+	lines := strings.Split(string(out), "\n")
+	if len(lines) < 2 || (len(lines) == 2 && lines[0] == "" && lines[1] == "") {
 		return Unknown
 	}
+
+	// Author identity (name + email) is a short, structured field — a
+	// substring match here is a real signal (a bot account, or a human who
+	// set git config user.name to a tool name).
+	identity := strings.ToLower(lines[0] + " " + lines[1])
 	for _, sig := range agentSignatures {
-		if strings.Contains(text, sig) {
+		if strings.Contains(identity, sig) {
 			return AgentLikely
 		}
 	}
+
+	// The commit *body*, by contrast, is free-form prose — scanning it for
+	// any substring match flags completely normal commits that merely
+	// discuss an AI tool by name (e.g. "fixed how we detect OpenAI API
+	// keys"), which is exactly what happened the first time this ran
+	// against agentfirewall's own history. Only a dedicated trailer line
+	// is a deliberate authorship declaration, so that's the only part of
+	// the body worth matching against.
+	for _, line := range lines[2:] {
+		trimmed := strings.ToLower(strings.TrimSpace(line))
+		if !strings.HasPrefix(trimmed, "co-authored-by:") {
+			continue
+		}
+		for _, sig := range agentSignatures {
+			if strings.Contains(trimmed, sig) {
+				return AgentLikely
+			}
+		}
+	}
+
 	return HumanLikely
 }

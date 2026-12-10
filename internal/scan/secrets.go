@@ -36,6 +36,7 @@ var codeExtensions = map[string]bool{
 	".py": true, ".rb": true, ".java": true, ".kt": true, ".swift": true,
 	".c": true, ".cpp": true, ".h": true, ".hpp": true, ".cs": true,
 	".php": true, ".rs": true, ".scala": true, ".m": true, ".mm": true,
+	".ex": true, ".exs": true,
 }
 
 // awsExampleMarker is AWS's own documented placeholder suffix: every
@@ -46,8 +47,14 @@ var codeExtensions = map[string]bool{
 const awsExampleMarker = "EXAMPLE"
 
 var secretPlaceholders = []string{
-	"changeme", "example", "xxxxxxxxxx", "your_api_key_here", "redacted",
+	"changeme", "example", "xxxxxxxxxx", "redacted",
 	"placeholder", "insert_key_here", "todo", "fixme", "dummy", "fake",
+	// "your" catches every real-world flavor of this doc/.env convention —
+	// your_api_key_here, your_google_api_key_here, fc-your-api-key,
+	// YOUR-TOKEN — found scanning firecrawl's own README/.env.example
+	// files, where "your_api_key_here" alone missed anything with a
+	// service name spliced into the middle.
+	"your",
 }
 
 // ScanForSecrets applies file-type-agnostic secret-detection rules. It is run

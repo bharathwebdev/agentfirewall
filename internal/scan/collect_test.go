@@ -2,6 +2,7 @@ package scan
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -47,5 +48,69 @@ func TestCollectAllFiles_SkipsSymlinkedDirectories(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected to find the real Dockerfile via its direct path, files were: %v", files)
+	}
+}
+
+// TestCollectAllFiles_SkipsGitignoredFiles reproduces a real finding from
+// scanning an actual open-source checkout (firecrawl): a directory scan of
+// "." picked up a developer's local, untracked .env file and flagged a
+// value in it. That file is gitignored, so it can never appear in a PR
+// diff — the --diff mode CI actually uses would never see it — making it
+// pure noise in plain directory-scan mode.
+func TestCollectAllFiles_SkipsGitignoredFiles(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("TEST_API_KEY=local-dev-key-123456\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "Dockerfile"), []byte("FROM ubuntu:22.04\nUSER 1000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Use a path *relative to this test process's own working directory*,
+	// not the absolute repo path t.TempDir() hands back directly. The real
+	// bug this test guards against only showed up with a relative
+	// argument like "../firecrawl": filterGitIgnored ran `git check-ignore`
+	// with -C set to the repo root, but fed it paths relative to the
+	// *caller's* cwd instead of converting to absolute first, so nothing
+	// ever matched and every gitignored file slipped through silently. An
+	// absolute-path argument here would never have caught that.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relRepo, err := filepath.Rel(cwd, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := CollectFiles([]string{relRepo}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if filepath.Base(f) == ".env" {
+			t.Errorf("expected the gitignored .env file to be skipped, got it in: %v", files)
+		}
+	}
+	found := false
+	for _, f := range files {
+		if filepath.Base(f) == "Dockerfile" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected the tracked Dockerfile to still be scanned, files were: %v", files)
 	}
 }

@@ -47,6 +47,76 @@ func TestFor_ResolvesAgainstTheFilesOwnRepo(t *testing.T) {
 	}
 }
 
+// TestFor_ProseMentioningAToolNameIsNotAgentLikely reproduces a real false
+// positive found by dogfooding: a commit by a normal human author whose
+// *message* happened to describe a bug fix mentioning "OpenAI" in prose
+// ("the name of a secret, not its value: secret: \"OPENAI_API_KEY\"") was
+// tagged agent-likely. The commit body is free-form prose, not a
+// structured field — scanning all of it for any tool-name substring flags
+// completely ordinary commits that merely discuss AI tools by name.
+func TestFor_ProseMentioningAToolNameIsNotAgentLikely(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.email", "dev@example.com")
+	runGit(t, repo, "config", "user.name", "A Human Developer")
+
+	target := filepath.Join(repo, "secrets.go")
+	if err := os.WriteFile(target, []byte("package scan\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "secrets.go")
+	runGit(t, repo, "commit", "-q", "-m", "Stop flagging secret: \"OPENAI_API_KEY\" as a literal, it's just a name")
+
+	got := For(target)
+	if got != HumanLikely {
+		t.Errorf("For(%q) = %q, want %q (mentioning a tool name in prose isn't an authorship signal)", target, got, HumanLikely)
+	}
+}
+
+// TestFor_CoAuthoredByTrailerIsAgentLikely makes sure the fix above didn't
+// overcorrect: a real, deliberate "Co-authored-by:" trailer naming a tool
+// is a genuine structured signal and must still be caught.
+func TestFor_CoAuthoredByTrailerIsAgentLikely(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.email", "dev@example.com")
+	runGit(t, repo, "config", "user.name", "A Human Developer")
+
+	target := filepath.Join(repo, "handler.go")
+	if err := os.WriteFile(target, []byte("package api\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "handler.go")
+	runGit(t, repo, "commit", "-q", "-m", "Add handler\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+
+	got := For(target)
+	if got != AgentLikely {
+		t.Errorf("For(%q) = %q, want %q (a real Co-authored-by trailer)", target, got, AgentLikely)
+	}
+}
+
+// TestFor_BotAuthorIdentityIsAgentLikely confirms the author-identity path
+// still works — a bot account's name/email is a structured field, not
+// prose, so a substring match there stays a real signal.
+func TestFor_BotAuthorIdentityIsAgentLikely(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+	runGit(t, repo, "config", "user.name", "github-actions[bot]")
+
+	target := filepath.Join(repo, "deploy.yml")
+	if err := os.WriteFile(target, []byte("name: deploy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "deploy.yml")
+	runGit(t, repo, "commit", "-q", "-m", "chore: auto-update deploy config")
+
+	got := For(target)
+	if got != AgentLikely {
+		t.Errorf("For(%q) = %q, want %q (bot author identity)", target, got, AgentLikely)
+	}
+}
+
 func TestFor_UnknownOutsideAnyRepo(t *testing.T) {
 	dir := t.TempDir() // deliberately not a git repo
 	target := filepath.Join(dir, "main.tf")

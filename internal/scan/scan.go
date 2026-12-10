@@ -68,7 +68,66 @@ func collectAllFiles(paths []string) ([]string, error) {
 			return nil, err
 		}
 	}
-	return out, nil
+	return filterGitIgnored(out), nil
+}
+
+// filterGitIgnored drops files that are gitignored — found by running
+// agentfirewall against a real local checkout of firecrawl, where a
+// directory scan of "." picked up a developer's local, untracked .env file
+// and flagged a "local-firecrawl-key" value in it. That file can never
+// appear in a PR diff (the --diff mode CI actually uses never sees
+// untracked/ignored files), so flagging it in plain directory-scan mode is
+// pure noise, not signal. Falls back to no filtering if the path isn't
+// inside a git repo at all.
+func filterGitIgnored(files []string) []string {
+	if len(files) == 0 {
+		return files
+	}
+	absFirst, err := filepath.Abs(files[0])
+	if err != nil {
+		return files
+	}
+	root, err := exec.Command("git", "-C", filepath.Dir(absFirst), "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return files
+	}
+	repoRoot := strings.TrimSpace(string(root))
+
+	// git check-ignore resolves stdin paths relative to -C's directory
+	// (repoRoot here), not the calling process's own working directory —
+	// so every path fed in and read back out must be absolute to avoid
+	// silently mismatching against a relative path built from wherever
+	// agentfirewall itself happened to be invoked from.
+	absFiles := make([]string, len(files))
+	for i, f := range files {
+		a, err := filepath.Abs(f)
+		if err != nil {
+			return files
+		}
+		absFiles[i] = a
+	}
+
+	cmd := exec.Command("git", "-C", repoRoot, "check-ignore", "--stdin", "-z")
+	cmd.Stdin = strings.NewReader(strings.Join(absFiles, "\x00"))
+	out, _ := cmd.Output() // exit 1 just means "none ignored", not an error
+	if len(out) == 0 {
+		return files
+	}
+
+	ignored := map[string]bool{}
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			ignored[p] = true
+		}
+	}
+
+	var kept []string
+	for i, f := range files {
+		if !ignored[absFiles[i]] {
+			kept = append(kept, f)
+		}
+	}
+	return kept
 }
 
 func collectChangedFiles(paths []string, diffBase string) ([]string, error) {

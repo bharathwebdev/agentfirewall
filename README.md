@@ -129,6 +129,53 @@ provenance, one outright crash) to 26 findings that are either genuine or
 easily explained, in about 3 seconds, once the real bugs it surfaced were
 fixed.
 
+### Second round: an independent open-source project (firecrawl)
+
+Testing against your own code risks unconsciously tuning the tool to it. So
+the next run was against [firecrawl](https://github.com/mendableai/firecrawl),
+a real, widely-used open-source project this tool was never shown during
+development. That run went 77 findings → 19 after fixing what it found:
+
+- A placeholder convention the tool didn't recognize: `.env.example` and SDK
+  docs use `your_google_api_key_here` / `fc-your-api-key` — a service name
+  or vendor prefix spliced into the word "your", which the old exact-phrase
+  check for `your_api_key_here` missed entirely. Fixed by matching on the
+  word "your" itself — nobody's real secret starts with the literal word
+  "your".
+- Elixir source (`.ex`/`.exs`) wasn't in the "this is code, require quotes"
+  list, so it was being scanned like a config file.
+- A directory scan of `.` picked up a developer's local, gitignored `.env`
+  file and flagged a value in it — a file that can never appear in a PR
+  diff in the first place. Fixed by having directory scans skip anything
+  `git check-ignore` reports as ignored.
+
+**True positives confirmed in firecrawl's own repo:**
+- 5 production Dockerfiles with no `USER` directive, same pattern as the
+  first run.
+- Firecrawl's own Helm chart ships `resources.enabled: false` by default —
+  confirmed by reading `values.yaml` directly — and the "prod" overlay
+  doesn't turn it back on either, so the documented production deployment
+  path has no CPU/memory limits unless someone opts in.
+- A CI workflow (`eval-prod.yml`) triggered by `workflow_run` with no
+  explicit `permissions:` block, relying on the default token scope.
+
+Remaining noise after both fixing rounds: one test file with a deliberately
+fake key, and one commented-out example line in a doc — both dismissible by
+a human in seconds, documented below rather than chased further.
+
+### Third round: dogfooding on its own repo
+
+Running the real CI workflow against agentfirewall's own history (the
+exact command `.github/workflows/agentfirewall.yml` runs) caught a
+provenance bug: a commit I wrote by hand, describing a fix for how the
+scanner flags `secret: "OPENAI_API_KEY"`, got tagged `agent-likely` —
+because the *commit message itself* mentioned "OpenAI" in prose, and the
+old check scanned the whole free-form commit body for any tool-name
+substring. Completely ordinary commits that merely discuss an AI tool by
+name would trip this forever. Fixed by only treating structured fields as
+a real signal: the author name/email, and explicit `Co-authored-by:`
+trailer lines — not prose anywhere in the body.
+
 ## CI integration
 
 `.github/workflows/agentfirewall.yml` runs this tool against every PR in

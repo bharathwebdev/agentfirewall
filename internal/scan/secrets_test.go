@@ -151,6 +151,38 @@ func TestScanForSecrets_ShortSuffixStillCaught(t *testing.T) {
 	}
 }
 
+// TestScanForSecrets_ServiceNamedPlaceholderIsClean reproduces a real false
+// positive found scanning firecrawl's own .env.example files: the exact
+// phrase "your_api_key_here" was in the placeholder list, but real-world
+// templates splice a service name into the middle — GOOGLE_API_KEY=
+// your_google_api_key_here — which never contains that exact substring.
+func TestScanForSecrets_ServiceNamedPlaceholderIsClean(t *testing.T) {
+	path := writeTemp(t, ".env.example", "GOOGLE_API_KEY=your_google_api_key_here\n")
+	findings, err := ScanForSecrets(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for a service-named placeholder, got %+v", findings)
+	}
+}
+
+// TestScanForSecrets_DocPlaceholderWithPrefixIsClean reproduces the same
+// convention found in firecrawl's README/SDK docs: "fc-your-api-key" (a
+// vendor prefix spliced onto "your-api-key"), which also missed the old
+// exact-phrase check.
+func TestScanForSecrets_DocPlaceholderWithPrefixIsClean(t *testing.T) {
+	path := writeTemp(t, "config.ex", `	config :firecrawl, api_key: "fc-your-api-key"
+`)
+	findings, err := ScanForSecrets(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for a prefixed doc placeholder, got %+v", findings)
+	}
+}
+
 func TestScanForSecrets_VariableReferenceIsClean(t *testing.T) {
 	path := writeTemp(t, "main.tf", "password = var.db_password_from_secrets_manager\n")
 	findings, err := ScanForSecrets(path)
