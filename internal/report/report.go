@@ -38,6 +38,13 @@ func Text(findings []scan.Finding, w io.Writer) {
 
 // JSON writes the findings as a machine-readable array for scripts/CI glue.
 func JSON(findings []scan.Finding, w io.Writer) error {
+	// Same shape issue as SARIF below: a nil slice marshals as `null`,
+	// which breaks any consumer that always treats this output as a JSON
+	// array (`jq length`, `jq '.[]'`). A clean scan is the common case, so
+	// guarantee `[]` instead.
+	if findings == nil {
+		findings = []scan.Finding{}
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(findings)
@@ -118,8 +125,14 @@ func sarifLevel(s scan.Severity) string {
 // SARIF writes the findings as a SARIF 2.1.0 log for GitHub code scanning.
 func SARIF(findings []scan.Finding, w io.Writer) error {
 	seenRules := map[string]bool{}
-	var rules []sarifRule
-	var results []sarifResult
+	// Must be non-nil: encoding/json marshals a nil slice as `null`, and
+	// GitHub's SARIF upload rejects that outright ("instance.runs[0].results
+	// is not of a type(s) array") on the very common clean-scan case where
+	// there's nothing to append to either slice. Found by a real CI run,
+	// not by inspection -- every local hand-check used a fixture with at
+	// least one finding, which never exercised the zero-findings path.
+	rules := []sarifRule{}
+	results := []sarifResult{}
 
 	for _, f := range findings {
 		if !seenRules[f.RuleID] {
