@@ -183,6 +183,24 @@ func TestScanForSecrets_DocPlaceholderWithPrefixIsClean(t *testing.T) {
 	}
 }
 
+// TestScanForSecrets_FilePathNamedSecretIsClean reproduces a real false
+// positive found scanning ComfyUI's own test suite: `secret_path =
+// "/private/assets/secret.safetensors"` is a test fixture about a *file
+// path* (the test is literally checking that this path never leaks into
+// logs) that happens to contain the word "secret" in both the variable
+// name and the path string — not a credential at all.
+func TestScanForSecrets_FilePathNamedSecretIsClean(t *testing.T) {
+	path := writeTemp(t, "test_scanner.py", `    secret_path = "/private/assets/secret.safetensors"
+`)
+	findings, err := ScanForSecrets(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for a file-path value, got %+v", findings)
+	}
+}
+
 func TestScanForSecrets_VariableReferenceIsClean(t *testing.T) {
 	path := writeTemp(t, "main.tf", "password = var.db_password_from_secrets_manager\n")
 	findings, err := ScanForSecrets(path)

@@ -176,6 +176,34 @@ name would trip this forever. Fixed by only treating structured fields as
 a real signal: the author name/email, and explicit `Co-authored-by:`
 trailer lines — not prose anywhere in the body.
 
+### Fourth round: specificity check on two large, heavily-reviewed projects
+
+The first three rounds were about *recall* (finding real bugs). This round
+checked the opposite failure mode — does it stay quiet on mature code it
+has no business flagging? [Playwright](https://github.com/microsoft/playwright)
+(Microsoft, hundreds of workflows and Dockerfiles) came back with exactly
+**7 findings total**: 5 test-fixture TLS private keys under `tests/`
+(expected — client-certificate test assets) and 2 Dockerfiles with
+genuinely no `USER` directive, confirmed by reading one end-to-end.
+[ComfyUI](https://github.com/comfyanonymous/ComfyUI) came back with **3
+findings**, all the same real issue: `github.head_ref` (an attacker-
+controllable PR branch name) interpolated directly into a `git
+checkout`/`push` step in `.github/workflows/update-version.yml`, partially
+but not fully mitigated by a same-repo guard the workflow also has.
+
+This run did surface one more false positive: `secret_path =
+"/private/assets/secret.safetensors"` in ComfyUI's own test suite — a
+variable about a *file path* that happens to contain the word "secret" in
+both the name and the string, not a credential. Fixed by treating a
+quoted value that looks like an absolute, multi-segment filesystem path as
+a placeholder — a real secret is essentially never shaped like a POSIX
+path.
+
+Four independent codebases in, the pattern holds: real, well-maintained
+projects produce a small handful of findings, almost all genuine; the
+false-positive classes keep getting narrower and more specific with each
+round instead of multiplying.
+
 ## CI integration
 
 `.github/workflows/agentfirewall.yml` runs this tool against every PR in

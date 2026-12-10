@@ -130,6 +130,14 @@ var referencePrefixes = []string{
 	"process.env", "os.environ", "os.getenv",
 }
 
+// looksLikeFilesystemPath matches an absolute, multi-segment path
+// (/private/assets/secret.safetensors). Found scanning ComfyUI's own test
+// suite: `secret_path = "/private/assets/secret.safetensors"` is a test
+// fixture naming a *file path* that happens to contain the word "secret" —
+// the variable is about where a file lives, not a credential. A real
+// secret value is essentially never a POSIX path with multiple segments.
+var looksLikeFilesystemPath = regexp.MustCompile(`^/[^/]+/[^/]+`)
+
 func isPlaceholder(v string) bool {
 	low := strings.ToLower(v)
 	for _, p := range secretPlaceholders {
@@ -139,6 +147,9 @@ func isPlaceholder(v string) bool {
 	}
 	// Terraform/shell variable references like ${var.x} or $VAR aren't literals.
 	if strings.HasPrefix(v, "$") || strings.Contains(v, "{{") {
+		return true
+	}
+	if looksLikeFilesystemPath.MatchString(v) {
 		return true
 	}
 	for _, p := range referencePrefixes {
