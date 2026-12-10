@@ -286,3 +286,5 @@ enforces per-agent token budgets, tool-permission scopes, and inter-agent
 handoff contracts live, plus a reversible audit log of what an agent
 actually did. This CLI is the beachhead that earns the distribution and
 trust that layer needs before anyone would pay for it.
+
+# test-action-e2e: validating the packaged action end-to-end on real GitHub Actions infra
