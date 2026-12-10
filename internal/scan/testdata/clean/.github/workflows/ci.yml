@@ -1,0 +1,23 @@
+name: CI
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install deps
+        run: |
+          curl -sSL -o setup.sh https://example.com/setup.sh
+          sha256sum -c setup.sh.sha256
+          bash setup.sh
+
+      - name: greet
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: echo "Thanks for the PR: $PR_TITLE"
