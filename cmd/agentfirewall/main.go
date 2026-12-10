@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"agentfirewall/internal/report"
 	"agentfirewall/internal/scan"
@@ -24,9 +25,10 @@ func main() {
 	format := fs.String("format", "text", "output format: text|json|sarif")
 	failOn := fs.String("fail-on", "high", "minimum severity that fails the check: critical|high|medium|low")
 	diffBase := fs.String("diff", "", "only scan files changed relative to this git ref (e.g. origin/main)")
-	fs.Parse(os.Args[2:])
 
-	paths := fs.Args()
+	flagArgs, paths := splitArgs(os.Args[2:])
+	fs.Parse(flagArgs)
+	paths = append(paths, fs.Args()...)
 
 	threshold, err := scan.ParseSeverity(*failOn)
 	if err != nil {
@@ -67,6 +69,39 @@ func main() {
 		}
 	}
 	os.Exit(0)
+}
+
+// knownFlags lists every flag the scan subcommand accepts, in both the
+// single- and double-dash spelling, so splitArgs can recognize them
+// regardless of where the user puts them on the command line.
+var knownFlags = map[string]bool{
+	"-format": true, "--format": true,
+	"-fail-on": true, "--fail-on": true,
+	"-diff": true, "--diff": true,
+}
+
+// splitArgs separates flags from positional path arguments, because Go's
+// flag package stops parsing at the first non-flag token — which breaks
+// the extremely common `agentfirewall scan . --format=json` invocation
+// (path first, flags after) that flag.Parse alone can't handle.
+func splitArgs(args []string) (flagArgs, positional []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name := a
+		if eq := strings.Index(a, "="); eq != -1 {
+			name = a[:eq]
+		}
+		if knownFlags[name] {
+			flagArgs = append(flagArgs, a)
+			if !strings.Contains(a, "=") && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		positional = append(positional, a)
+	}
+	return flagArgs, positional
 }
 
 func usage() {

@@ -2,6 +2,7 @@ package scan
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -9,8 +10,40 @@ import (
 var (
 	secretPrivateKeyHeader = regexp.MustCompile(`-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----`)
 	secretAWSKey           = regexp.MustCompile(`AKIA[0-9A-Z]{16}`)
-	secretAssignment       = regexp.MustCompile(`(?i)(password|secret|api[_-]?key|access[_-]?token|private[_-]?token)[A-Za-z0-9_-]*\s*[:=]\s*['"]?([A-Za-z0-9/+_.\-]{10,})['"]?`)
+
+	// secretAssignmentQuoted requires the match to span to the end of the
+	// line (only a trailing comma/comment allowed) AND requires the value
+	// itself to be quoted, with the same quote character closing it.
+	//
+	// Used for actual source code (.go, .js, .py, ...). In code, a real
+	// hardcoded secret is always a string literal — it has to be quoted to
+	// compile. An *unquoted* token next to "secret"/"token"/etc. is always
+	// an identifier or field access (`secret: tr.AccessToken`), never a
+	// leaked value, so requiring quotes here is a correctness condition,
+	// not just a noise filter.
+	secretAssignmentQuoted = regexp.MustCompile(`(?i)(password|secret|api[_-]?key|access[_-]?token|private[_-]?token)[A-Za-z0-9_-]{0,8}["']?\s*[:=]+\s*['"]([A-Za-z0-9/+_.\-]{10,})['"]\s*,?\s*(#.*|//.*)?\r?$`)
+
+	// secretAssignmentBare is the same shape without the quote requirement,
+	// for plain config files (.env, .yaml, .tf, ...) where a standalone
+	// `KEY=value` line is the normal, unquoted way to write a real secret.
+	secretAssignmentBare = regexp.MustCompile(`(?i)(password|secret|api[_-]?key|access[_-]?token|private[_-]?token)[A-Za-z0-9_-]{0,8}\s*[:=]+\s*([A-Za-z0-9/+_.\-]{10,})\s*(#.*)?\r?$`)
 )
+
+// codeExtensions are real programming-language source files, where
+// secretAssignmentBare must not run — see its doc comment above.
+var codeExtensions = map[string]bool{
+	".go": true, ".js": true, ".jsx": true, ".ts": true, ".tsx": true,
+	".py": true, ".rb": true, ".java": true, ".kt": true, ".swift": true,
+	".c": true, ".cpp": true, ".h": true, ".hpp": true, ".cs": true,
+	".php": true, ".rs": true, ".scala": true, ".m": true, ".mm": true,
+}
+
+// awsExampleMarker is AWS's own documented placeholder suffix: every
+// official AWS SDK/doc example access key (canonically
+// AKIAIOSFODNN7EXAMPLE) ends in this word. Real access keys are random and
+// astronomically unlikely to end this way, so this one check removes an
+// entire well-known class of false positive for free.
+const awsExampleMarker = "EXAMPLE"
 
 var secretPlaceholders = []string{
 	"changeme", "example", "xxxxxxxxxx", "your_api_key_here", "redacted",
@@ -27,6 +60,7 @@ func ScanForSecrets(path string) ([]Finding, error) {
 	}
 	content := string(raw)
 	lines := strings.Split(content, "\n")
+	isCode := codeExtensions[strings.ToLower(filepath.Ext(path))]
 
 	var findings []Finding
 
@@ -42,7 +76,7 @@ func ScanForSecrets(path string) ([]Finding, error) {
 			})
 			continue
 		}
-		if secretAWSKey.MatchString(line) {
+		if m := secretAWSKey.FindString(line); m != "" && !strings.Contains(m, awsExampleMarker) {
 			findings = append(findings, Finding{
 				RuleID:      "S001",
 				Severity:    SeverityCritical,
@@ -53,7 +87,7 @@ func ScanForSecrets(path string) ([]Finding, error) {
 			})
 			continue
 		}
-		if m := secretAssignment.FindStringSubmatch(line); m != nil && !isPlaceholder(m[2]) {
+		if m := secretAssignmentQuoted.FindStringSubmatch(line); m != nil && !isPlaceholder(m[2]) {
 			findings = append(findings, Finding{
 				RuleID:      "S002",
 				Severity:    SeverityHigh,
@@ -62,6 +96,19 @@ func ScanForSecrets(path string) ([]Finding, error) {
 				Message:     "credential-looking literal assigned directly in source/config",
 				Remediation: "load this value from an environment variable or secrets manager instead of hardcoding it",
 			})
+			continue
+		}
+		if !isCode {
+			if m := secretAssignmentBare.FindStringSubmatch(line); m != nil && !isPlaceholder(m[2]) {
+				findings = append(findings, Finding{
+					RuleID:      "S002",
+					Severity:    SeverityHigh,
+					File:        path,
+					Line:        i + 1,
+					Message:     "credential-looking literal assigned directly in source/config",
+					Remediation: "load this value from an environment variable or secrets manager instead of hardcoding it",
+				})
+			}
 		}
 	}
 

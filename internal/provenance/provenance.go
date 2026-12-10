@@ -6,6 +6,7 @@ package provenance
 
 import (
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -30,8 +31,19 @@ var agentSignatures = []string{
 // For inspects the most recent commit that touched path and returns a
 // provenance guess. If the file has no git history (not committed yet,
 // or not inside a git repo), it returns Unknown.
+//
+// It runs git with -C set to the file's own directory and passes only the
+// base filename as the pathspec. Without this, `git log -- path` resolves
+// against whatever repo contains the scanning process's current working
+// directory — silently the wrong repo (or no repo at all) whenever
+// agentfirewall is pointed at a path outside of it, e.g.
+// `cd tool-dir && agentfirewall scan ../some-other-repo`. That failure mode
+// doesn't error, it just returns Unknown for every file, which is easy to
+// mistake for "no provenance data exists" instead of "we asked the wrong repo".
 func For(path string) Status {
-	out, err := exec.Command("git", "log", "-1", "--format=%an%n%ae%n%B", "--", path).Output()
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	out, err := exec.Command("git", "-C", dir, "log", "-1", "--format=%an%n%ae%n%B", "--", base).Output()
 	if err != nil {
 		return Unknown
 	}

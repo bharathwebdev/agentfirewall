@@ -88,7 +88,7 @@ func ScanTerraform(path string) ([]Finding, error) {
 				Message:     "literal credential-looking value hardcoded in Terraform source",
 				Remediation: "move the value to a secrets manager (AWS Secrets Manager, Vault) and reference it, or at minimum an untracked .tfvars file",
 			})
-		} else if tfAWSKey.MatchString(line) {
+		} else if m := tfAWSKey.FindString(line); m != "" && !strings.Contains(m, awsExampleMarker) {
 			findings = append(findings, Finding{
 				RuleID:      "T004",
 				Severity:    SeverityCritical,

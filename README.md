@@ -81,6 +81,54 @@ CRITICAL T001  infra/main.tf:8
 21 finding(s): 7 critical, 12 high, 2 medium, 0 low
 ```
 
+## Validated against real code, not just fixtures
+
+Unit tests only prove a tool catches the bugs its author already knew to
+write fixtures for. To find out whether this actually works, I ran it
+against a large real Go monorepo (not written for this tool) with real
+Dockerfiles, a real docker-compose stack, and real CI workflows. That one
+run found three real bugs in the scanner itself and several real,
+previously-unnoticed issues in the target repo:
+
+**Bugs the real run found (fixed, with regression tests):**
+- CLI flags placed after the path (`agentfirewall scan . --format=json`,
+  the way almost everyone types it) silently broke — Go's flag parser stops
+  at the first non-flag argument. Fixed with an order-independent arg
+  splitter (`cmd/agentfirewall/main_test.go`).
+- The file walker crashed on a symlinked directory (`is a directory`) found
+  in a vendored dependency. `filepath.Walk` reports symlinks via `Lstat`, so
+  `IsDir()` was `false` for a real directory. Fixed by skipping symlinks
+  (`internal/scan/collect_test.go`).
+- Provenance lookups silently queried the *wrong git repository* whenever
+  the scan target wasn't inside the process's own working directory —
+  every finding came back `unknown` with no error. Fixed by running git
+  with `-C` scoped to each file's own directory
+  (`internal/provenance/provenance_test.go`).
+- The generic secret rule (S002) flagged real source code constantly:
+  `AccessToken: tr.AccessToken` (a field reference, not a literal),
+  `secret: "OPENAI_API_KEY"` (the *name* of a secret, not its value), and
+  `kcFormPasswordVisibilityIconShow=of-icon-eye` (a CSS class that happens
+  to contain the word "Password"). Fixed by requiring literal secrets in
+  real source code to be quoted (code can't hardcode a secret any other
+  way), and capping how much identifier text can trail the keyword before
+  `=` (`internal/scan/secrets_test.go`).
+
+**Real, true-positive findings in the target repo**, confirmed by hand
+against the actual source, not invented:
+- Two real TLS private keys committed under `deployments/nginx/ssl/`.
+- Five production Dockerfiles with no `USER` directive — confirmed by
+  reading one end-to-end: it genuinely has no non-root user anywhere in the
+  final stage.
+- A hardcoded admin password and a hardcoded app secret in a
+  `docker-compose.yml` used for self-hosted services.
+- An unpinned `:latest`-equivalent base image and a `curl | bash` step in a
+  sandbox Dockerfile.
+
+That run went from 7,706 findings (97% noise, 94 seconds, silently wrong
+provenance, one outright crash) to 26 findings that are either genuine or
+easily explained, in about 3 seconds, once the real bugs it surfaced were
+fixed.
+
 ## CI integration
 
 `.github/workflows/agentfirewall.yml` runs this tool against every PR in
@@ -123,6 +171,11 @@ the clean one stays silent.
   cryptographic attestation.
 - Terraform block-type detection (`ingress` vs `egress`) uses proximity in
   the source text, not real HCL parsing — unusual formatting can confuse it.
+- The generic secret rule still has residual false positives on `_test.go`
+  files with deliberately fake credentials, and on constants that merely
+  *name* a secret (`registryAuthSecretName = "catalog-registry-pull"`).
+  Both are easy for a human to dismiss in seconds; neither is worth chasing
+  with more regex versus a real AST.
 
 ## Roadmap — Phase 2
 

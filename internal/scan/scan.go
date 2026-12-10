@@ -50,6 +50,14 @@ func collectAllFiles(paths []string) ([]string, error) {
 				}
 				return nil
 			}
+			// Skip symlinks outright: filepath.Walk reports them via
+			// Lstat, so a symlink to a directory shows up here with
+			// IsDir()==false — reading it as a file then fails with
+			// "is a directory". Not following symlinks also avoids
+			// walking outside the scan root or looping on a cycle.
+			if info.Mode()&os.ModeSymlink != 0 {
+				return nil
+			}
 			if looksBinary(path) {
 				return nil
 			}
